@@ -305,21 +305,21 @@ function __my_bash_interactive_prompt {
         # 1. Move cursor to the beginning of the printed prompt
         __my_bash_prompt_set_ret_to_esc_seq_moving_cursor_to_position 0 $((columns))
         local -r move_cursor_to_prompt_beginning="${ret}"
-        # 2. Erase everything after the current position
-        # 3. Print the current workbuf and reset colors
-        # 4. Print space. This is a quirk workaround that supports terminal size change passively.
+        # 2. Print the current workbuf and reset colors
+        # 3. Print space. This is a quirk workaround that supports terminal size change passively.
         #    The quirk is that if the cursor is after the last character in the current line buffer
         #    (the one that is reflowed if terminal width changes), and the last character is at
         #    the last column, the cursor stays in that column instead of moving to the next line.
         #    Adding space after the cursor makes it behave normally.
-        # 4. Move the cursor to the current cursor position
+        # 4. Erase everything after the current position
+        # 5. Move the cursor to the current cursor position
         printed_cursor_pos=$((workbuf_len))
         __my_bash_prompt_set_ret_to_esc_seq_moving_cursor_to_position $((cursor_pos)) $((columns))
         printf "%s%s%s%s%s" \
             "${move_cursor_to_prompt_beginning}" \
-            $'\x1b[J' \
             "${decoded_for_printing}"$'\x1b[0m' \
             ' ' \
+            $'\x1b[J' \
             "${ret}" > /dev/tty
         ((printed_cursor_pos = cursor_pos))
         ((workbuf_modified_since_printing = 0))
