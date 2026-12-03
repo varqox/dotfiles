@@ -536,7 +536,7 @@ function __my_bash_interactive_prompt {
                             declare -F | sed 's/^declare .* \([^ ]*\)$/\1/';
                         } | tr '\n' '\0'
                         # Executables in $PATH
-                        xargs bash -c 'find "$@" -follow -mindepth 1 -maxdepth 1 -type f -executable -printf "%P\0"' - <<< "${PATH//:/$'\n'}"
+                        xargs bash -c 'find "$@" -follow -mindepth 1 -maxdepth 1 -type f -executable -printf "%P\0"' - 2> /dev/null <<< "${PATH//:/$'\n'}"
                         # Directories in CWD
                         find . -follow -mindepth 1 -maxdepth 1 -type d -printf "%P/\0"
                     } |
