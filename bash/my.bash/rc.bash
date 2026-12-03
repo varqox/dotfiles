@@ -50,7 +50,7 @@ function my {
     fi
     case "${1}" in
         "reload")
-            source "${__my_bash_dir}"
+            source "${__my_bash_dir}/rc.bash"
             return
             ;;
         *)
