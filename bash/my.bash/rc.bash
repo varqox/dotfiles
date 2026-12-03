@@ -504,6 +504,9 @@ function __my_bash_interactive_prompt {
         if ((ret == 0)); then
             __my_bash_prompt_user_edit_remove_range $((cursor_pos - ${#component_prefix})) $((cursor_pos + ${#component_suffix}))
             __my_bash_prompt_workbuf_insert_at_cursor "${completion}"
+        else
+            # When fzf was closed with Ctrl+C it also cleared the prompt line
+            __my_bash_prompt_reprint_workbuf
         fi
     }
 
@@ -546,6 +549,9 @@ function __my_bash_interactive_prompt {
                 if ((ret == 0)); then
                     __my_bash_prompt_user_edit_remove_range $((word_start_pos)) $((word_end_pos))
                     __my_bash_prompt_workbuf_insert_at_cursor "${completion}"
+                else
+                    # When fzf was closed with Ctrl+C it also cleared the prompt line
+                    __my_bash_prompt_reprint_workbuf
                 fi
                 return
             fi
