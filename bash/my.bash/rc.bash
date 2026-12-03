@@ -503,6 +503,7 @@ function __my_bash_interactive_prompt {
         ret=$?
         if ((ret == 0)); then
             __my_bash_prompt_user_edit_remove_range $((cursor_pos - ${#component_prefix})) $((cursor_pos + ${#component_suffix}))
+            printf -v completion '%q' "${completion}"
             __my_bash_prompt_workbuf_insert_at_cursor "${completion}"
         else
             # When fzf was closed with Ctrl+C it also cleared the prompt line
