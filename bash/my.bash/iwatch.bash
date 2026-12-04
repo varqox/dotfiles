@@ -51,8 +51,8 @@ function iwatch() (
             args+=("${arg}")
         fi
     done
-    # Watch the files
-    inotifywait --monitor --recursive --event close_write,delete,moved_to,create --format "%w%f%0" --no-newline -- "${files[@]}" |
+    # Watch the files. ${arr[@]+"${arr[@]}"} is a bash 3.2 compatible way to expand the array safely.
+    inotifywait --monitor --recursive --event close_write,delete,moved_to,create --format "%w%f%0" --no-newline -- "${files[@]+"${files[@]}"}" |
         if IFS= read -d '' -r p; then
             while true; do
                 # Remove duplicates for up to 50 ms
@@ -74,7 +74,7 @@ function iwatch() (
                 fi
             done
         fi |
-            xargs --null -I "${token}" -- "${args[@]}"
+            xargs -0 -I "${token}" -- "${args[@]}"
 )
 
 # Execute function unless sourced
