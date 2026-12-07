@@ -465,13 +465,15 @@ function __my_bash_interactive_prompt {
                 # Print history of commands in reverse if history file exists
                 exec 2> /dev/null < "${__my_bash_prompt_history_file}" || exit
                 flock --shared 0
-                exec tac
+                tac || [[ $? == 141 ]] # Ignore SIGPIPE error
             } |
                 # TODO: pass timezone from ssh, otherwise change to localtime
-                TZ="Europe/Warsaw" gawk '{
+                {
+                    TZ="Europe/Warsaw" gawk '{
                         pos = index($0, ":");
                         printf "%s %s\0", strftime("%F %T %a", substr($0, 1, pos - 1)), substr($0, pos + 1);
-                    }' |
+                    }' || [[ $? == 141 ]]
+                } |
                 fzf --read0 --no-sort --delimiter=' ' --with-nth='{1..3}  {4..}' --nth=4.. --accept-nth='{4..}' --height=25% --highlight-line --wrap --tabstop=4 --query="${1-}"
         )"
         local -ir ec=$?
@@ -496,8 +498,10 @@ function __my_bash_interactive_prompt {
         fi
 
         local completion
-        completion="$(find "${dir}" -follow -mindepth 1 -maxdepth 1 ${find_args} |
-            sort --zero-terminated --version-sort |
+        completion="$(
+            # Ignore SIGPIPE error
+            { find "${dir}" -follow -mindepth 1 -maxdepth 1 ${find_args} || [[ $? == 141 ]]; } |
+            { sort --zero-terminated --version-sort || [[ $? == 141 ]]; } |
             fzf --sync --read0 --select-1 --reverse --height=25% --highlight-line --wrap --tabstop=4 --bind 'tab:down' --bind 'shift-tab:up' --query="${component_prefix:+^}${component_prefix}${component_prefix:+ }${component_suffix:+"'"}${component_suffix%/}${component_suffix:+ }"
         )"
         ret=$?
@@ -535,14 +539,14 @@ function __my_bash_interactive_prompt {
                             alias -p | sed 's/^alias \([^=]*\)=.*/\1/';
                             # Functions
                             declare -F | sed 's/^declare .* \([^ ]*\)$/\1/';
-                        } | tr '\n' '\0'
+                        } | tr '\n' '\0' || [[ $? == 141 ]] # Ignore SIGPIPE error
                         # Executables in $PATH
-                        xargs -d '\n' bash -c 'find "$@" -follow -mindepth 1 -maxdepth 1 -type f -executable -printf "%P\0"' - 2> /dev/null <<< "${PATH//:/$'\n'}"
+                        xargs -d '\n' bash -c 'find "$@" -follow -mindepth 1 -maxdepth 1 -type f -executable -printf "%P\0"' - 2> /dev/null <<< "${PATH//:/$'\n'}" || [[ $? == 141 ]]
                         # Directories in CWD
-                        find . -follow -mindepth 1 -maxdepth 1 -type d -printf "%P/\0"
+                        find . -follow -mindepth 1 -maxdepth 1 -type d -printf "%P/\0" || [[ $? == 141 ]]
                     } |
-                        sort --zero-terminated --version-sort |
-                        uniq --zero-terminated |
+                        { sort --zero-terminated --version-sort || [[ $? == 141 ]]; } |
+                        { uniq --zero-terminated || [[ $? == 141 ]]; } |
                         fzf --sync --read0 --select-1 --reverse --height=25% --highlight-line --wrap --tabstop=4 --bind 'tab:down' --bind 'shift-tab:up' --query="${prefix:+^}${prefix}${prefix:+ }${suffix:+"'"}${suffix%/}${suffix:+ }"
                 )"
                 # TODO: fzf clears screen so it could damage prompt part below the current line + we need to print the current workbuf before running fzf so that user sees the current workbuf contents
