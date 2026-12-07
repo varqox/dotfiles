@@ -764,19 +764,8 @@ if [[ -t 0 ]]; then
     }
 
     # Enable interactive prompt
-    unset __my_bash_prompt_saved_stderr
-    unset __my_bash_prompt_saved_sigint_trap
     PROMPT_COMMAND='
-        # If unset, set the execution status of the previous command
         : "${__my_bash_prompt_prev_command_exit_status:=$?}"
-        if [[ "${__my_bash_prompt_saved_stderr+x}" == x ]]; then
-            exec 2>&${__my_bash_prompt_saved_stderr}-
-            unset __my_bash_prompt_saved_stderr
-            eval "${__my_bash_prompt_saved_sigint_trap-}"
-            unset __my_bash_prompt_saved_sigint_trap
-        fi
-        # __my_bash_prompt_prev_command_exit_status is reset on Ctrl-C while interactive prompt is
-        # active and we want the Ctrl-C code to be the exit code of the previous command
         __my_bash_status_for_eval="${__my_bash_prompt_prev_command_exit_status}"
         __my_bash_interactive_prompt && {
             # && : preserves the exit status without exiting whet `set -e` is active
@@ -785,10 +774,7 @@ if [[ -t 0 ]]; then
             __my_bash_prompt_prev_command_exit_status=$?
             # Restart the prompt without introducing more nesting when running with `set -x`. Loop or
             # function would cause `break`, `continue`, `return` to have a meaning where they should not.
-            __my_bash_prompt_saved_sigint_trap="$(trap -p SIGINT)"
-            exec {__my_bash_prompt_saved_stderr}>&2-
-            trap - SIGINT
-            kill -INT $$
+            { shift 1 2; } 2> /dev/null
         }
     '
 fi
