@@ -1,0 +1,307 @@
+#!/usr/bin/bash
+set -uo pipefail
+
+for s in isolate.bash error.bash warn.bash info.bash; do
+    source "${BASH_SOURCE[0]%/*}/${s}" || exit
+done
+
+readonly films_sourcedir="${HOME}/films/downloaded"
+readonly films_workdir="${HOME}/films/workdir"
+readonly films_destdir="${HOME}/films/ready"
+
+if (( $# == 0 )); then
+    prefix="${films_sourcedir}/"
+    input="${films_sourcedir}"
+elif [[ -d "${1}" ]]; then
+    prefix="${1%/}/"
+    input="${1}"
+else
+    prefix="$1"
+    input="$1"
+fi
+film="${prefix}$(find "${input}" -type f \( -iname '*.mov' -or -iname '*.avi' -or -iname '*.mkv' \) -printf '%C@ %P\0' |
+    sort --zero-terminated --numeric-sort --reverse |
+    cut --zero-terminated -d ' ' -f 2- |
+    fzf --read0 --select-1 --exit-0
+)" || {
+    error "No film found in: ${prefix}"
+    exit 1
+}
+
+# Place film at the top of the choice list the next time
+touch -- "${film}" || warn "touch failed"
+
+function film_name_from_path {
+    local -n res="${1:?missing output variable argument}"
+    local basename="${2:?missing film path argument}"
+    basename="${basename##*/}"
+    basename="${basename%.*}"
+    local str="${basename}"
+    local prefix=''
+    local year=''
+    local resolution=''
+    local codec=''
+    # Year
+    if [[ "${str}" =~ (.*[^[:alnum:]_])([0-9]{4})([^[:alnum:]_].*|$) ]]; then
+        prefix="${BASH_REMATCH[1]}"
+        year="${BASH_REMATCH[2]}"
+        str="${BASH_REMATCH[3]}"
+    fi
+    # Resolution
+    if [[ "${str}" =~ (.*[^[:alnum:]_])([0-9]{3}[0-9]*p)([^[:alnum:]_].*|$) ]]; then
+        : "${prefix:=${BASH_REMATCH[1]}}"
+        resolution="${BASH_REMATCH[2]}"
+        str="${BASH_REMATCH[3]}"
+    fi
+    # Codec
+    if [[ "${str}" =~ (.*[^[:alnum:]_])(x26[456])([^[:alnum:]_].*|$) ]]; then
+        : "${prefix:=${BASH_REMATCH[1]}}"
+        codec="${BASH_REMATCH[2]}"
+    fi
+    # Remove the URL part from the name
+    local candidate=''
+    for str in "${prefix-}" "${basename}"; do
+        if [[ "${str}" =~ (^|.*)(www(\.[[:alnum:]]+)+)([^[:alnum:]\.].*|$) ]]; then
+            str="${BASH_REMATCH[1]}${BASH_REMATCH[4]}"
+        fi
+        while [[ "${str}" =~ (^|[ \.\(\)])([[:alnum:]\']+)([ \.\(\)].*|$) ]]; do
+            candidate="${candidate}${candidate:+ }${BASH_REMATCH[2]}"
+            str="${BASH_REMATCH[3]}"
+        done
+        if [[ -n "${candidate}" ]]; then
+            break
+        fi
+    done
+    res="${candidate:-${basename}}${year:+.}${year-}${resolution:+.}${resolution-}${codec:+.}${codec-}"
+    [[ -n "${res}" ]]
+}
+
+# Set up workdir
+name=''
+if [[ "${film%/*}" -ef "${films_sourcedir}" ]]; then
+    # Film does not have its directory
+    film_name_from_path name "${film}" || {
+        error "failed to get film name from filename: ${film##*/}"
+        exit 1
+    }
+    workdir="${films_workdir}/${name}"
+else
+    # Film inside its own directory
+    film_name_from_path name "${film}" || {
+        dirname="${film%/*}"
+        dirname="${dirname##*/}"
+        film_name_from_path name "${dirname}.mkv" || {
+            error "failed to get film name from both filename: ${film##*/} and dirname: ${dirname}"
+            exit 1
+        }
+    }
+    workdir="${films_workdir}/${name}"
+    mkdir -p "${workdir}/subs" || exit
+    ln --symbolic --relative --force --no-target-directory -- "${film%/*}" "${workdir}/subs/input" || exit
+fi
+
+info "workdir: ${workdir}"
+subs_workdir="${workdir}/subs"
+downloaded_subs_workdir="${subs_workdir}/downloaded/"
+translated_subs_workdir="${subs_workdir}/translated/"
+synced_subs_workdir="${subs_workdir}/synced/"
+
+mkdir -p "${subs_workdir}" "${downloaded_subs_workdir}" "${translated_subs_workdir}" "${synced_subs_workdir}" || exit
+
+function append_subtitles_paths {
+    local -n res_arr="${1:?missing ouput array variable argument}"
+    mapfile -d '' -t -O ${#res_arr[@]} res_arr < <(find -L "${2:?missing subtitles dir/file path}" -type f \( -iname '*.srt' -or -iname '*.sub' \) -printf '%C@ %p\0' |
+        sort --zero-terminated --numeric-sort --reverse |
+        cut --zero-terminated -d ' ' -f 2-
+    ) || return
+}
+
+function print_info {
+    info "film: ${film}"
+    local subs=()
+    append_subtitles_paths subs "${subs_workdir}" || return
+    local i=0
+    local sub
+    for sub in "${subs[@]}"; do
+        info "subtitle $((++i)): ${sub}"
+    done
+}
+
+function run_mpv {
+    local subs=()
+    append_subtitles_paths subs "${subs_workdir}" || return
+    mpv --resume-playback=no --no-save-position-on-quit --sub-auto=no "${subs[@]/#/--sub-file=}" -- "${film}"
+}
+
+function extract_subtitle_from_zip {
+    local zip
+    zip="$(find "${HOME}/Downloads/" -maxdepth 1 -type f -iname '*.zip' -printf '%C@ %p\0' |
+        sort --zero-terminated --numeric-sort --reverse |
+        cut --zero-terminated -d ' ' -f 2- |
+        fzf --read0 --select-1 --exit-0
+    )" || {
+        error "No *.zip found or selected"
+        return 1
+    }
+    info "ZIP: ${zip}"
+    local sub_file_in_zip
+    sub_file_in_zip="$(zipinfo -1 "${zip}" |
+        grep -iP '\.(srt|sub)$' |
+        fzf --select-1 --exit-0
+    )" || {
+        error "No subtitle file found or selected in ZIP"
+        return 1
+    }
+    info "Extracting: ${sub_file_in_zip}"
+    # Zip uses pattern matching, but only for last filename...
+    if [[ "${sub_file_in_zip}" == */* ]]; then
+        local zip_dir="${sub_file_in_zip%/*}/"
+        local zip_filename="${sub_file_in_zip##*/}"
+    else
+        local zip_dir=""
+        local zip_filename="${sub_file_in_zip}"
+    fi
+    local escaped_zip_filename="${zip_filename//\*/\\*}"
+    escaped_zip_filename="${escaped_zip_filename//\?/\\?}"
+    escaped_zip_filename="${escaped_zip_filename//\[/\\[}"
+    escaped_zip_filename="${escaped_zip_filename//\]/\\]}"
+    local i=1
+    while [[ -e "${downloaded_subs_workdir}/d${i}.${sub_file_in_zip##*.}" ]]; do
+        : $((++i))
+    done
+    local tmp_file=/tmp/tmp
+    unzip -p "${zip}" "${zip_dir}${escaped_zip_filename}" > "${tmp_file}" || return
+    mv "${tmp_file}" "${downloaded_subs_workdir}/d${i}.${sub_file_in_zip##*.}" || return
+}
+
+function download_subtitles {
+    local lang="${1:?missing lang argument}"
+    subliminal --debug download --force --encoding utf-8 --directory "${downloaded_subs_workdir}" --subtitle-format srt --language "${lang}" --name "${name}" -- "${film}"
+}
+
+function pick_subtitles {
+    local subs=()
+    append_subtitles_paths subs "${subs_workdir}" || return
+    printf '%s\0' "${subs[@]}" |
+        fzf --read0 --select-1 --exit-0
+}
+
+function translate_subtitles {
+    local picked_sub
+    picked_sub="$(pick_subtitles)" || return
+    local translated_subs_path="${translated_subs_workdir}/${picked_sub##*/}.translated.srt"
+    local i=0
+    while [[ -e "${translated_subs_path}" ]]; do
+        translated_subs_path="${translated_subs_workdir}/${picked_sub##*/}.translated.$((++i)).srt"
+    done
+    translate-subs -i "${picked_sub}" -o "${translated_subs_path}" "$@"
+}
+
+function sync_subtitles_to_voice {
+    local picked_sub
+    picked_sub="$(pick_subtitles)" || return
+    local synced_subs_path="${synced_subs_workdir}/${picked_sub##*/}.synced.srt"
+    local i=0
+    while [[ -e "${synced_subs_path}" ]]; do
+        synced_subs_path="${synced_subs_workdir}/${picked_sub##*/}.synced.$((++i)).srt"
+    done
+    subtitles-solver --debug sync "${picked_sub}" --to "${film}" "${synced_subs_path}"
+}
+
+function ready {
+    local picked_sub
+    picked_sub="$(pick_subtitles)" || return
+    mkdir -p "${films_destdir}" || return
+    local ready_film_path="${films_destdir}/${name}.mkv"
+    local i=0
+    while [[ -e "${ready_film_path}" ]]; do
+        ready_film_path="${films_destdir}/${name}.$((++i)).mkv"
+    done
+    info "film: ${film}"
+    info "subtitles: ${picked_sub}"
+    local tmp_film_path="${workdir}/out.mkv"
+    rm -f "${tmp_film_path}" || return
+    film_add_default_subtitles "${film}" "${picked_sub}" "${tmp_film_path}" || return
+    mv "${tmp_film_path}" "${ready_film_path}" || return
+    info "wrote: ${ready_film_path}"
+    rm -rfv "${workdir}" || return
+    # If the file is outside films_sourcedir we should not remove it.
+    if [[ "${film%/*}" -ef "${films_sourcedir}" ]]; then
+        rm -fv -- "${film}" || return
+    elif [[ "${film%/*}/.." -ef "${films_sourcedir}" ]] || [[ "${film%/*}/../.." -ef "${films_sourcedir}" ]]; then
+        local x
+        x="$(find "${film%/*}" -type f \( -iname '*.mov' -or -iname '*.avi' -or -iname '*.mkv' \) -printf x)" || return
+        if [[ "${x}" == x ]]; then
+            info "Removing the last film with its directory"
+            rm -rfv -- "${film%/*}" || return
+        else
+            info "Directory contains other films, removing just the film"
+            rm -fv -- "${film}" || return
+        fi
+    fi
+}
+
+function print_help {
+    echo "Commands:"
+    echo "  d [lang]        Download subtitles with subliminal"
+    echo "  e, extract      Extract subtitles from zip in ~/Downloads"
+    echo "  h, help         Print this help"
+    echo "  l, ls           Show workdir tree"
+    echo "  m, mpv          Open film in mpv with external subtitles sorted by age"
+    echo "  i, info, p, print"
+    echo "                  Print info about film and subtitles"
+    echo "  q, quit         Quit"
+    echo "  r, ready        Compose ready film and clean-up workdir"
+    echo "  s, sync         Sync subtitles with audio using subtitles-solver"
+    echo "  t [args]..., translate [args]..."
+    echo "                  Translate subtitles with: translate-subs -i ... -o ... [args]"
+}
+
+print_help
+trap 'exit 130' INT
+while IFS= read -r -E -p $'\x01\x1b[0;94m\x02'"${name}"$'\x01\x1b[0m\x02 >>> ' cmd; do
+    case "${cmd}" in
+        '')
+            # Ignore empty lines
+            ;;
+        d)
+            download_subtitles pl || :
+            ;;
+        'd '*)
+            download_subtitles "${cmd#d }" || :
+            ;;
+        e|extract)
+            extract_subtitle_from_zip || :
+            ;;
+        h|help)
+            print_help
+            ;;
+        l|ls)
+            tree --du -D -h --metafirst -F -l -- "${workdir}"
+            ;;
+        m|mpv)
+            run_mpv || :
+            ;;
+        i|info|p|print)
+            print_info || :
+            ;;
+        q|quit)
+            break
+            ;;
+        r|ready)
+            ready && break || :
+            ;;
+        s|sync)
+            sync_subtitles_to_voice || :
+            ;;
+        t|translate)
+            translate_subtitles || :
+            ;;
+        't '*|'translate '*)
+            translate_subtitles ${cmd#* } || : # No argument quoting is intended here
+            ;;
+        *)
+            error "unknown command: ${cmd}"
+            ;;
+    esac
+done

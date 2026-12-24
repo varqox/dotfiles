@@ -37,3 +37,11 @@ safe_copy film "$HOME/.local/bin/film"
 print_step "scripts: install film_add_default_subtitles"
 paruS ffmpeg
 safe_copy film_add_default_subtitles "$HOME/.local/bin/film_add_default_subtitles"
+
+print_step "scripts: install take-film"
+paruS ffmpeg
+safe_copy take-film "$HOME/.local/bin/take-film"
+safe_copy isolate.bash "$HOME/.local/bin/isolate.bash"
+safe_copy error.bash "$HOME/.local/bin/error.bash"
+safe_copy warn.bash "$HOME/.local/bin/warn.bash"
+safe_copy info.bash "$HOME/.local/bin/info.bash"
